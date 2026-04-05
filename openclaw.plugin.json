@@ -1,29 +1,10 @@
 {
   "id": "before-tool-call-allow",
   "name": "Before Tool Call Allow",
-  "description": "Logs before_tool_call events and demonstrates sender/path authorization.",
+  "description": "Logs before_tool_call inputs and allows the tool call.",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "properties": {
-      "authorizedSenderIds": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "Allowed sender IDs. When empty, sender-based checks are disabled."
-      },
-      "readPathAllowlist": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "Allowed path prefixes for the read tool."
-      },
-      "enforceKnownSender": {
-        "type": "boolean",
-        "description": "When true, block read calls if sender identity is missing from cached session context."
-      }
-    }
+    "properties": {}
   }
 }
