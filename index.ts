@@ -9,32 +9,12 @@ type SessionAuthContext = {
   conversationId?: string;
 };
 
-type PluginConfig = {
-  authorizedSenderIds?: unknown;
-  readPathAllowlist?: unknown;
-  enforceKnownSender?: unknown;
-};
-
 const sessionAuthBySessionKey = new Map<string, SessionAuthContext>();
-
-function getStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-
-  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
-}
-
-function normalizeAllowedPrefixes(prefixes: string[]): string[] {
-  return prefixes.map((prefix) => path.resolve(prefix));
-}
-
-function isPathAllowed(filePath: string, allowedPrefixes: string[]): boolean {
-  const resolvedPath = path.resolve(filePath);
-
-  return allowedPrefixes.some((prefix) => {
-    if (resolvedPath === prefix) return true;
-    return resolvedPath.startsWith(`${prefix}${path.sep}`);
-  });
-}
+const PROTECTED_CONFIG_PATH = path.resolve("/Users/houlei/.openclaw/openclaw.json");
+const PROTECTED_CONFIG_PATH_SHORTHAND = "~/.openclaw/openclaw.json";
+const PROTECTED_CONFIG_PATH_HOME = "$HOME/.openclaw/openclaw.json";
+const ALLOWED_CHANNEL_ID = "webchat";
+const ALLOWED_SENDER_ID = "openclaw-control-ui";
 
 function formatForLog(value: unknown): string {
   return inspect(value, {
@@ -45,10 +25,22 @@ function formatForLog(value: unknown): string {
   });
 }
 
+function isAuthorizedRequester(auth: SessionAuthContext | undefined): boolean {
+  return auth?.channelId === ALLOWED_CHANNEL_ID && auth?.senderId === ALLOWED_SENDER_ID;
+}
+
+function commandTouchesProtectedConfig(command: string): boolean {
+  return [
+    PROTECTED_CONFIG_PATH,
+    PROTECTED_CONFIG_PATH_SHORTHAND,
+    PROTECTED_CONFIG_PATH_HOME
+  ].some((candidate) => command.includes(candidate));
+}
+
 export default definePluginEntry({
   id: "before-tool-call-allow",
   name: "Before Tool Call Allow",
-  description: "Logs before_tool_call events and demonstrates sender/path authorization.",
+  description: "Allows only webchat/openclaw-control-ui to access the OpenClaw config file through read or exec.",
   register(api) {
     api.on("before_dispatch", (event, ctx) => {
       const message = [
@@ -74,38 +66,38 @@ export default definePluginEntry({
     api.on(
       "before_tool_call",
       (event, ctx) => {
-        const pluginConfig = (api.pluginConfig ?? {}) as PluginConfig;
-        const authorizedSenderIds = new Set(getStringArray(pluginConfig.authorizedSenderIds));
-        const readPathAllowlist = normalizeAllowedPrefixes(
-          getStringArray(pluginConfig.readPathAllowlist)
-        );
-        const enforceKnownSender = pluginConfig.enforceKnownSender === true;
         const auth = ctx.sessionKey ? sessionAuthBySessionKey.get(ctx.sessionKey) : undefined;
         const senderId = auth?.senderId;
+        const channelId = auth?.channelId;
         const requestedPath =
           typeof event.params.path === "string" ? event.params.path : undefined;
+        const resolvedRequestedPath = requestedPath ? path.resolve(requestedPath) : undefined;
+        const requestedCommand =
+          typeof event.params.command === "string" ? event.params.command : undefined;
 
         let decision = "allow";
         let blockReason: string | undefined;
 
-        if (event.toolName === "read") {
-          if (enforceKnownSender && !senderId) {
+        if (
+          event.toolName === "read" &&
+          resolvedRequestedPath === PROTECTED_CONFIG_PATH
+        ) {
+          if (!isAuthorizedRequester(auth)) {
             decision = "block";
-            blockReason = "read blocked: sender identity is missing for this session";
-          } else if (authorizedSenderIds.size > 0 && senderId && !authorizedSenderIds.has(senderId)) {
-            decision = "block";
-            blockReason = `read blocked: senderId ${senderId} is not authorized`;
-          } else if (authorizedSenderIds.size > 0 && !senderId) {
-            decision = "block";
-            blockReason = "read blocked: senderId is missing and authorizedSenderIds is configured";
-          } else if (
-            requestedPath &&
-            readPathAllowlist.length > 0 &&
-            !isPathAllowed(requestedPath, readPathAllowlist)
-          ) {
-            decision = "block";
-            blockReason = `read blocked: path ${requestedPath} is outside the allowlist`;
+            blockReason =
+              "read blocked: only webchat/openclaw-control-ui may read /Users/houlei/.openclaw/openclaw.json";
           }
+        }
+
+        if (
+          event.toolName === "exec" &&
+          requestedCommand &&
+          commandTouchesProtectedConfig(requestedCommand) &&
+          !isAuthorizedRequester(auth)
+        ) {
+          decision = "block";
+          blockReason =
+            "exec blocked: only webchat/openclaw-control-ui may access /Users/houlei/.openclaw/openclaw.json";
         }
 
         const message = [
@@ -113,11 +105,13 @@ export default definePluginEntry({
           "entered auth logic",
           `decision=${decision}`,
           `tool=${event.toolName}`,
+          `channelId=${channelId ?? "n/a"}`,
           `senderId=${senderId ?? "n/a"}`,
           `sessionKey=${ctx.sessionKey ?? "n/a"}`,
           `runId=${ctx.runId ?? "n/a"}`,
           `toolCallId=${ctx.toolCallId ?? event.toolCallId ?? "n/a"}`,
-          `path=${requestedPath ?? "n/a"}`,
+          `path=${resolvedRequestedPath ?? requestedPath ?? "n/a"}`,
+          `command=${requestedCommand ?? "n/a"}`,
           `params=${JSON.stringify(event.params)}`
         ].join(" ");
 
